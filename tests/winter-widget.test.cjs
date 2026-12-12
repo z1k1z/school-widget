@@ -46,6 +46,7 @@ class DrawingPath {
   addQuadCurve() {}
   addEllipse() {}
   addRect() {}
+  addRoundedRect() {}
   closeSubpath() {}
 }
 class Point { constructor(x, y) { this.x = x; this.y = y } }
@@ -72,7 +73,10 @@ async function home({ now = start, family = "small", settings = new Map(), color
       constructor(...args) { super(...(args.length ? args : [now])) }
     },
     Color: class { constructor(hex) { this.hex = hex } }, Path: DrawingPath, Point, Size, Rect: class {},
-    DrawContext: Canvas, Font: { boldSystemFont() {}, mediumSystemFont() {} },
+    DrawContext: Canvas, Font: {
+      boldSystemFont: size => ({size, weight: 700}), semiboldSystemFont: size => ({size, weight: 600}),
+      mediumSystemFont: size => ({size, weight: 500})
+    },
     SFSymbol: { named: () => ({ applyFont() {}, image: {} }) }, ListWidget: WidgetNode,
     URLScheme: { forRunningScript: () => "scriptable:///run/Schedule" },
     Script: { setWidget: w => { widget = w }, complete() {} }
@@ -110,14 +114,42 @@ test("the selected row follows the bell and keeps the original lesson number aft
   }
 })
 
-test("PE hides its room, the final lesson leads home and Friday rolls over to Monday", async () => {
+test("the next actual lesson is semibold during class and selected during the break", async () => {
+  for (const [minutes, weights] of [[30, [700, 600, 500]], [75, [500, 700, 500]]]) {
+    const now = +new Date(2026, 11, 10, 9, minutes)
+    const {elements} = await home({now, family: "medium"})
+    const subjects = elements.filter(item => item.font?.size === 11 && ["Музыка", "Рисование", "Физика"].includes(item.text))
+    assert.deepEqual(subjects.map(item => item.font.weight), weights)
+  }
+})
+
+test("PE hides its room and the final lesson leads home", async () => {
   const texts = async now => (await home({ now })).elements.map(item => item.text).filter(Boolean)
   const gym = await texts(+new Date(2026, 11, 10, 14, 30))
   assert.ok(gym.includes("Физ-ра") && !gym.some(text => text.startsWith("Каб.")))
   const friday = await texts(+new Date(2026, 11, 11, 14, 14))
   assert.ok(friday.includes("Домой") && friday.includes("до 14:15"))
-  const monday = await texts(+new Date(2026, 11, 11, 14, 15))
-  assert.ok(monday.includes("Пн 09:30") && monday.includes("Английский"))
+})
+
+test("day off replaces the entire schedule until strictly less than 24 hours before Monday's first lesson", async () => {
+  const boundary = +new Date(2026, 11, 13, 9, 30)
+  for (const family of ["small", "medium"]) {
+    const settings = new Map([["school-widget-monochrome", family === "small" ? "1" : "0"]])
+    for (const now of [+new Date(2026, 11, 11, 14, 15), boundary - 1, boundary]) {
+      const {elements, panel, widget} = await home({now, family, settings})
+      assert.deepEqual(elements.filter(item => item.text).map(item => item.text), ["Выходной"])
+      assert.ok(!elements.some(item => item.date))
+      const [title, couch] = panel.children[0].children
+      assert.equal(title.text, "Выходной")
+      assert.ok(couch.image instanceof Canvas && couch.image.strokes.length > 0)
+      assert.ok(widget.url && widget.refreshAfterDate > now)
+      if (now >= boundary - 1) assert.equal(+widget.refreshAfterDate, boundary + 1000)
+    }
+    const {elements} = await home({now: boundary + 1, family, settings})
+    assert.ok(elements.some(item => item.text === "Пн 09:30"))
+    assert.ok(elements.some(item => item.text === "Английский"))
+    assert.equal(+elements.find(item => item.style === "timer").date, boundary + 24 * 3600000)
+  }
 })
 
 test("only valid palette choices exit monochrome; dark accents are brightened without changing the saved HEX", async () => {
@@ -144,7 +176,7 @@ test("empty install, paste, restart, copy, edit and round trip on a different ph
   const edit = "Звонки: 9:00–9:45, 10:00-10:45\nВоскресенье: —, Керамика @зал Б"
   const {html} = await home({disk, edit})
   new vm.Script(html.match(/<script>([\s\S]*)<\/script>/)[1])
-  const result = await home({disk})
+  const result = await home({disk, now: +new Date(2026, 11, 12, 12)})
   assert.ok(result.elements.some(item => item.text === "Вс 10:00"))
   assert.ok(result.elements.some(item => item.text === "Каб. зал Б"))
   await home({disk, edit: "Сб: Вокал"})

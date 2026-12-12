@@ -141,6 +141,8 @@ function schedule(now) {
     if (index < 0) continue
     const lesson = lessons[index]
     const start = atTime(day, lesson.start)
+    const showAfter = start.getTime() - 24 * 3600000
+    if (now <= showAfter) return {dayOff: true, refresh: new Date(showAfter + 1000)}
     const active = now >= start
     const refresh = active ? atTime(day, lesson.end) : start
     return { day, lessons, lesson, index, active, refresh }
@@ -183,7 +185,7 @@ function label(stack, value, size, bold, color) {
   return styleLabel(stack.addText(value), size, bold, color)
 }
 
-function dayList(layout, lessons, index, accent, tint, gray) {
+function dayList(layout, {lessons, index, active}, accent, tint, gray) {
   const list = layout.addStack()
   list.layoutVertically()
   const past = new Color("#AAAAAA")
@@ -199,7 +201,8 @@ function dayList(layout, lessons, index, accent, tint, gray) {
     }
     label(row, String(lesson.number), 10, selected, selected ? accent : gray)
     row.addSpacer(6)
-    label(row, subjectName(lesson), 11, selected, shade)
+    const subject = label(row, subjectName(lesson), 11, selected, shade)
+    if (active && position === index + 1) subject.font = Font.semiboldSystemFont(11)
     row.addSpacer()
     if (lesson.room != null) label(row, String(lesson.room), 10, selected, shade)
     if (position < lessons.length - 1) list.addSpacer(lessons.length > 7 ? 0 : 1)
@@ -444,6 +447,73 @@ function winterScene(width, monochrome) {
   return ctx.getImage()
 }
 
+function couchScene(accent, monochrome) {
+  const ctx = new DrawContext()
+  ctx.size = new Size(110, 80)
+  ctx.opaque = false
+  ctx.respectScreenScale = true
+  const ink = new Color(monochrome ? "#232323" : "#172845")
+  const fabric = new Color(monochrome ? "#999999" : "#5281B8")
+  const shadow = new Color(monochrome ? "#616161" : "#335985")
+  const skin = new Color(monochrome ? "#E6E6E6" : "#FFD1A8")
+  function box(left, top, width, height, radius, color) {
+    const path = new Path()
+    path.addRoundedRect(new Rect(left, top, width, height), radius, radius)
+    ctx.addPath(path)
+    ctx.setFillColor(color)
+    ctx.fillPath()
+  }
+  function dot(left, top, radius, color) {
+    ctx.setFillColor(color)
+    ctx.fillEllipse(new Rect(left - radius, top - radius, radius * 2, radius * 2))
+  }
+  function line(color, weight, ...points) {
+    const path = new Path()
+    path.move(new Point(...points[0]))
+    for (const point of points.slice(1)) path.addLine(new Point(...point))
+    ctx.addPath(path)
+    ctx.setStrokeColor(color)
+    ctx.setLineWidth(weight)
+    ctx.strokePath()
+    for (const point of points) dot(...point, weight / 2, color)
+  }
+
+  for (const left of [14, 88]) box(left, 64, 8, 11, 2, skin)
+  box(10, 26, 90, 40, 10, shadow)
+  for (const left of [12, 56]) box(left, 25, 42, 30, 8, fabric)
+  box(6, 51, 98, 17, 7, shadow)
+  box(14, 49, 82, 10, 5, fabric)
+  box(15, 33, 25, 20, 7, white)
+
+  line(ink, 11, [54, 45], [69, 32], [84, 47])
+  line(ink, 11, [54, 47], [86, 47])
+  line(white, 9, [86, 47], [90, 41])
+  line(accent, 17, [38, 37], [54, 44])
+  dot(26, 24, 13, ink)
+  dot(29, 26, 11, skin)
+  dot(21, 17, 7, ink)
+  dot(28, 15, 6, ink)
+  line(ink, 1.6, [25, 26], [27, 27], [29, 25])
+  line(ink, 1.6, [33, 23], [35, 24], [37, 22])
+  line(ink, 1.4, [31, 31], [34, 30])
+  line(shadow, 7, [33, 42], [39, 49], [51, 46])
+  line(accent, 6, [33, 41], [39, 47], [51, 44])
+  dot(53, 43, 3.6, skin)
+  for (const left of [3, 91]) box(left, 39, 16, 26, 7, fabric)
+  line(white, 2, [46, 16], [52, 16], [46, 23], [52, 23])
+  line(accent, 2.5, [59, 5], [68, 5], [59, 15], [68, 15])
+  return ctx.getImage()
+}
+
+function addLandscape(panel, width, monochrome) {
+  panel.addSpacer()
+  const landscape = panel.addStack()
+  landscape.addSpacer()
+  const winter = landscape.addImage(winterScene(width, monochrome))
+  winter.imageSize = new Size(width, sceneHeight)
+  landscape.addSpacer()
+}
+
 function makeWidget(now, family, hex, monochrome) {
   if (!week) {
     const setup = new ListWidget()
@@ -456,8 +526,6 @@ function makeWidget(now, family, hex, monochrome) {
     return setup
   }
   const state = schedule(now)
-  const {day, lesson, lessons, index, active} = state
-  const next = lessons[index + 1]
   const accentHex = monochrome ? "#FFFFFF" : readableAccentHex(hex)
   const accent = new Color(accentHex)
   const gray = new Color(monochrome ? "#D0D0D0" : "#C7CED8")
@@ -473,6 +541,23 @@ function makeWidget(now, family, hex, monochrome) {
   const panel = w.addStack()
   panel.layoutVertically()
   panel.setPadding(7, 0, 0, 0)
+  panel.addSpacer()
+  const layout = panel.addStack()
+  layout.centerAlignContent()
+  if (state.dayOff) {
+    const small = family === "small"
+    w.refreshAfterDate = new Date(Math.min(+now + 30 * 60000, +state.refresh))
+    layout.addSpacer()
+    label(layout, "Выходной", small ? 16 : 30, true, white)
+    layout.addSpacer(small ? 4 : 16)
+    const couch = layout.addImage(couchScene(accent, monochrome))
+    couch.imageSize = small ? new Size(55, 40) : new Size(110, 80)
+    layout.addSpacer()
+    addLandscape(panel, width, monochrome)
+    return w
+  }
+  const {day, lesson, lessons, index, active} = state
+  const next = lessons[index + 1]
   const remaining = Math.ceil((state.refresh - now) / 60000)
   const sameDay = day.toDateString() === now.toDateString()
   const near = sameDay && remaining <= 60
@@ -492,9 +577,6 @@ function makeWidget(now, family, hex, monochrome) {
   if (near) w.refreshAfterDate = new Date(Math.min(+inOneMinute, +state.refresh))
   else w.refreshAfterDate = new Date(Math.min(+now + 30 * 60000, +(leadIn > now ? leadIn : state.refresh)))
 
-  panel.addSpacer()
-  const layout = panel.addStack()
-  layout.centerAlignContent()
   layout.setPadding(0, 12, 0, 12)
   const left = layout.addStack()
   left.layoutVertically()
@@ -549,14 +631,9 @@ function makeWidget(now, family, hex, monochrome) {
   label(following, next ? subjectName(next) : "Домой", 12, true, white)
   if (family !== "small") {
     layout.addSpacer(14)
-    dayList(layout, lessons, index, accent, new Color(accentHex, 0.15), gray)
+    dayList(layout, state, accent, new Color(accentHex, 0.15), gray)
   }
-  panel.addSpacer()
-  const landscape = panel.addStack()
-  landscape.addSpacer()
-  const winter = landscape.addImage(winterScene(width, monochrome))
-  winter.imageSize = new Size(width, sceneHeight)
-  landscape.addSpacer()
+  addLandscape(panel, width, monochrome)
   return w
 }
 
